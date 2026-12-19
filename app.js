@@ -313,7 +313,7 @@ new MutationObserver(applyTheme).observe(document.documentElement, { attributes:
 /* ================= toast / banner / saved ================= */
 let toastT = 0;
 function toast(msg, undo) {
-  const el = $('#toast'); clearTimeout(toastT);
+  const el = $('#toast'); clearTimeout(toastT); el.classList.toggle('insheet', sheets.length > 0);
   el.innerHTML = `<div role="status"><span>${esc(msg)}</span>${undo ? '<button data-a="undo">Undo</button>' : ''}</div>`;
   toastT = setTimeout(() => el.innerHTML = '', undo ? 5000 : 2600);
 }
@@ -400,10 +400,26 @@ function timeline(date) {
     const past = date < todayKey() || (date === todayKey() && a.end <= nowMin());
     const top = (a.start - lo) * PPM + 1, ht = Math.max((a.end - a.start) * PPM - 3, 22);
     const w = `calc((100% - ${L + R}px) / ${n})`;
-    const subs = a.subtasks?.length ? ` · ${a.subtasks.filter(s => s.isCompleted).length}/${a.subtasks.length}` : '';
+    const sl = a.subtasks || [];
+    const subs = sl.length ? ` · ${sl.filter(s => s.isCompleted).length}/${sl.length}` : '';
     const showMeta = ht >= 40;
+    const fit = sl.length && showMeta ? Math.max(0, Math.floor((ht - 46) / 24)) : 0;
+    let body = '';
+    const tag = st === 'over' && showMeta ? '<span class="tag">Overdue</span>' : '';
+    const pri = a.priority === 'high' ? '<span style="color:var(--red)">! </span>' : '';
+    const icons = `${a.seriesId ? ' · ↻' : ''}${a.reminder != null ? ' · ⏰' : ''}`;
+    if (sl.length && showMeta && fit === 0) {
+      // short block: time beside the title, subtasks as a tappable preview line
+      body = `<div class="t">${pri}${esc(a.title || 'Untitled')}<span class="tm">${fmtT(a.start)}–${fmtT(a.end)}</span>${tag}</div><button class="sp" data-a="subs" data-id="${a.id}"><b>${sl.filter(s => s.isCompleted).length}/${sl.length}</b> ${sl.map(s => `${s.isCompleted ? '✓' : '○'} ${esc(s.title)}`).join('  ')}</button>`;
+    } else {
+      body = `<div class="t">${pri}${esc(a.title || 'Untitled')}${tag}</div>${showMeta ? `<div class="m">${fmtT(a.start)}–${fmtT(a.end)}${subs}${icons}</div>` : ''}`;
+      if (fit > 0) {
+        const show = sl.length <= fit ? sl : sl.slice(0, fit - 1);
+        body += `<div class="sl">${show.map((x, i) => `<button class="sb ${x.isCompleted ? 'on' : ''}" data-a="toggleSub" data-id="${a.id}" data-i="${i}" aria-label="Subtask ${esc(x.title)}"><i>${IC.check}</i><span>${esc(x.title)}</span></button>`).join('')}${show.length < sl.length ? `<button class="sb more" data-a="subs" data-id="${a.id}">+${sl.length - show.length} more</button>` : ''}</div>`;
+      }
+    }
     h += `<div class="act ${st === 'done' ? 'done' : ''} ${st === 'cur' ? 'cur' : ''} ${st === 'over' ? 'over' : ''} ${past ? 'past' : ''} ${state.selecting && state.sel.has(a.id) ? 'sel' : ''}" data-a="act" data-id="${a.id}" style="--c:${esc(colorOf(a))};top:${top}px;height:${ht}px;left:calc(${L}px + ${w} * ${col});width:calc(${w} - 3px);${ht < 34 ? 'padding-top:2px;padding-bottom:0' : ''}">
-      <div class="t">${a.priority === 'high' ? '<span style="color:var(--red)">! </span>' : ''}${esc(a.title || 'Untitled')}${st === 'over' && showMeta ? '<span class="tag">Overdue</span>' : ''}</div>${showMeta ? `<div class="m">${fmtT(a.start)}–${fmtT(a.end)}${subs}${a.seriesId ? ' · ↻' : ''}${a.reminder != null ? ' · ⏰' : ''}</div>` : ''}
+      ${body}
       ${state.selecting ? '' : `<button class="chk" data-a="toggleAct" data-id="${a.id}" aria-label="Complete"><i>${IC.check}</i></button><div class="rz" aria-hidden="true"></div>`}</div>`;
   }
   if (date === todayKey()) { const n = nowMin(); if (n >= lo && n <= hi) h += `<div class="now" id="nowline" style="top:${(n - lo) * PPM}px"></div>`; }
@@ -1229,6 +1245,45 @@ function openReview(date) {
   });
 }
 
+/* ================= quick subtask checklist ================= */
+function toggleSubOn(o, i) {
+  const x = o.subtasks[i]; x.isCompleted = !x.isCompleted; x.completedAt = x.isCompleted ? Date.now() : null;
+  if (settings.autoCompleteParent && o.subtasks.length && o.subtasks.every(y => y.isCompleted)) setDone(o, true);
+}
+function openSubs(id) {
+  let draw = () => { };
+  openSheet({
+    title: 'Subtasks', body: '<div id="qs"></div>',
+    foot: '<button class="btn" data-open>Open details</button><button class="btn pri" data-done>Done</button>',
+    refresh: () => draw(),
+    onMount(el, sh) {
+      const box = el.querySelector('#qs');
+      draw = () => {
+        const a = S.activities.get(id); if (!a) { sh.close(); return; }
+        const sl = a.subtasks || [];
+        box.innerHTML = `<p class="note" style="font-size:15px;color:var(--ink)"><b>${esc(a.title || 'Untitled')}</b> · ${fmtT(a.start)}–${fmtT(a.end)} · ${sl.filter(x => x.isCompleted).length}/${sl.length} done</p>
+          <div class="grp" style="padding:0 6px 0 4px">${sl.map((x, i) => `<button class="sub-row ${x.isCompleted ? 'done' : ''}" data-t="${i}" style="width:100%;text-align:left"><span class="cbw" style="margin:0"><span class="cb ${x.isCompleted ? 'on' : ''}">${IC.check}</span></span><span class="tx" style="flex:1;padding:12px 0">${esc(x.title)}</span></button>`).join('')}
+          <div class="sub-row" style="border-bottom:0"><span class="mini">${IC.plus}</span><input type="text" id="qs_new" placeholder="Add subtask" autocomplete="off" enterkeyhint="enter"></div></div>`;
+      };
+      draw();
+      box.addEventListener('click', e => {
+        const b = e.target.closest('[data-t]'); if (!b) return;
+        const i = +b.dataset.t; const was = S.activities.get(id)?.subtasks?.[i]?.isCompleted;
+        mutate(was ? 'Subtask reopened' : 'Subtask done ✓', api => api.edit('activities', id, o => toggleSubOn(o, i)));
+        draw();
+      });
+      box.addEventListener('keydown', e => {
+        if (e.target.id !== 'qs_new' || e.key !== 'Enter') return;
+        e.preventDefault(); const v = e.target.value.trim(); if (!v) return;
+        mutate('Subtask added', api => api.edit('activities', id, o => (o.subtasks ||= []).push({ id: uid(), title: v, isCompleted: false, completedAt: null, order: o.subtasks.length })));
+        draw(); box.querySelector('#qs_new')?.focus();
+      });
+      el.querySelector('[data-done]').onclick = () => sh.close();
+      el.querySelector('[data-open]').onclick = () => { sh.close(); openEditor({ id }); };
+    }
+  });
+}
+
 /* ================= search ================= */
 function openSearch() {
   const s = openSheet({
@@ -1597,6 +1652,8 @@ const A = {
   slot: b => { const tl = b.closest('.tl'); openEditor({ date: tl.dataset.d, start: +b.dataset.m, end: Math.min(+b.dataset.m + settings.interval, 1440) }); },
   act: b => { const id = b.dataset.id; if (state.selecting) { state.sel.has(id) ? state.sel.delete(id) : state.sel.add(id); render(); return; } openEditor({ id }); },
   toggleAct: b => { const a = S.activities.get(b.dataset.id); if (!a) return; mutate(a.isCompleted ? 'Marked not done' : 'Completed ✓', api => api.edit('activities', a.id, o => setDone(o, !o.isCompleted))); },
+  toggleSub: b => { if (state.selecting) { A.act(b.closest('.act')); return; } const id = b.dataset.id, i = +b.dataset.i; const a = S.activities.get(id); if (!a?.subtasks?.[i]) return; const was = a.subtasks[i].isCompleted; mutate(was ? 'Subtask reopened' : 'Subtask done ✓', api => api.edit('activities', id, o => toggleSubOn(o, i))); },
+  subs: b => { if (state.selecting) { A.act(b.closest('.act')); return; } openSubs(b.dataset.id); },
   review: b => openReview(b.dataset.d),
   copyFrom: b => openCopy(b.dataset.d, b.dataset.src),
   selStart: b => { if (state.selecting) { endSel(); return; } state.selecting = true; state.sel.clear(); state.selDate = b.dataset.d; render(); toast('Tap activities to select them'); },
